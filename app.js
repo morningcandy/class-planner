@@ -761,14 +761,31 @@
     return null;
   }
 
+  /* 기간 시정표(../class-notice/data.js의 bellSchedules, 학생 알림장 시정표 패널과 같은 원본).
+     start~end 사이 평일에는 그 표를 그날 시정표로 쓴다. */
+  function rangeBellFor(dateStr) {
+    const list = typeof bellSchedules !== 'undefined' && Array.isArray(bellSchedules) ? bellSchedules : [];
+    const entry = list.find((item) => item.start <= dateStr && dateStr <= item.end);
+    if (!entry) return null;
+    const weekday = new Date(`${dateStr}T00:00:00`).getDay();
+    if (weekday === 0 || weekday === 6) return null;
+    return {
+      note: entry.title,
+      slots: entry.slots.map((slot) => ({
+        ...slot,
+        label: slot.kind === 'homeroom' ? '아침조회' : slot.label,
+      })),
+    };
+  }
+
   /* 그날 실제로 울리는 시정표. 특별 시정표가 없으면 평소 표를 쓴다. */
   function bellFor(dateStr) {
-    const special = SPECIAL_BELLS[dateStr] || examBellFor(dateStr);
+    const special = SPECIAL_BELLS[dateStr] || examBellFor(dateStr) || rangeBellFor(dateStr);
     return special ? special.slots : BELL;
   }
 
   function bellNoteFor(dateStr) {
-    const special = SPECIAL_BELLS[dateStr] || examBellFor(dateStr);
+    const special = SPECIAL_BELLS[dateStr] || examBellFor(dateStr) || rangeBellFor(dateStr);
     return special ? special.note : '';
   }
 
@@ -1233,7 +1250,7 @@
   }
 
   // 시간표 계산 로직은 브라우저 콘솔·테스트에서 단독으로 확인할 수 있게 열어 둔다.
-  window.ClassPlannerTimetable = { BELL, SPECIAL_BELLS, MY_TIMETABLE, examBellFor, bellFor, bellNoteFor, parseTimetableHints, dayContext, bellStateAt, slotPlan, periodPlan };
+  window.ClassPlannerTimetable = { BELL, SPECIAL_BELLS, MY_TIMETABLE, examBellFor, rangeBellFor, bellFor, bellNoteFor, parseTimetableHints, dayContext, bellStateAt, slotPlan, periodPlan };
 
   function renderAll() {
     renderSummary();
