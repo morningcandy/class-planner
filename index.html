@@ -162,7 +162,11 @@
           <div class="calendar-detail" id="calendarDetail">이번 달 학사일정을 불러오는 중입니다.</div>
         </section>
         <section class="panel links-panel" id="linksPanel">
-          <div class="section-heading compact"><div><p class="eyebrow">CLASS APPS</p><h2>관련 앱</h2><span class="muted hint-xs">학급 알림장의 예약링크·학습링크와 같은 목록입니다.</span></div></div>
+          <div class="section-heading compact"><div><p class="eyebrow">CLASS APPS</p><h2>관련 앱</h2><span class="muted hint-xs">학급 알림장의 학급 활동·예약·학습 링크와 같은 목록입니다.</span></div></div>
+          <div id="plannerActivityGroup" hidden>
+            <p class="link-group-title">📌 학급 활동 링크</p>
+            <div class="link-list" id="plannerActivityLinks"></div>
+          </div>
           <p class="link-group-title">📅 예약링크</p>
           <div class="link-list" id="plannerBookingLinks"></div>
           <p class="link-group-title">🔗 학습링크</p>
@@ -364,7 +368,7 @@
     </div>
     <button type="button" class="theme-btn" id="themeBtn">🎨 디자인</button>
   </div>
-  <script src="../class-notice/data.js?v=20261201-bell1217"></script>
+  <script src="../class-notice/data.js?v=20261217-activity1"></script>
   <script src="config.js"></script>
   <script src="attachment-utils.js?v=20260816-files1"></script>
   <script src="exam-duty.js?v=20261210-duty1"></script>

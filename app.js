@@ -569,6 +569,12 @@
       .map((link) => ({ ...link, desc: link.opensAt ? `${link.desc || ''} · 학생 공개 ${Number(link.opensAt.slice(5, 7))}/${Number(link.opensAt.slice(8, 10))} ${link.opensAt.slice(11)}` : link.desc }));
     renderLinkList('plannerBookingLinks', records.concat(booking.map((link) => ({ ...link, ...(BOOKING_ADMIN_LINKS[link.url] || {}) }))));
     renderLinkList('plannerStudyLinks', typeof studyLinks !== 'undefined' ? studyLinks : []);
+    // 학급 활동 링크(activityLinks, 패들렛 등)는 관련 앱 맨 위. 마감일이 지나 남은 게 없으면 묶음째 숨긴다.
+    const activities = (typeof activityLinks !== 'undefined' && Array.isArray(activityLinks) ? activityLinks : [])
+      .filter((link) => !link.closesAt || link.closesAt >= now);
+    const activityGroup = $('plannerActivityGroup');
+    if (activityGroup) activityGroup.hidden = !activities.length;
+    if (activities.length) renderLinkList('plannerActivityLinks', activities);
   }
 
   function renderCalendar() {
