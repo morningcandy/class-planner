@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<title>생기부 문장 점검기</title>
+<meta name="claude:search" content="학교생활기록부 문장을 붙여넣으면 바이트와 글자 수, 가운뎃점, 영어, 쉼표, 문장 끝맺음, 확인이 필요한 낱말을 글 위에 바로 표시하는 교사용 도구. 여러 학생의 글을 한꺼번에 넣어 서로 겹치는 표현을 찾는다. 원고지 느낌의 차분한 청록색 화면. 생기부 글자수 계산기, 세특 검사기.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#12181a);--ink:light-dark(#17211f,#e8efee);--mute:light-dark(#54646a,#a3b3b7);--line:light-dark(#c5d8da,#33494e);--main:light-dark(#1f6370,#86cbd6);--band:light-dark(#1f6370,#174650);--over:light-dark(#8f5600,#f0b95c);--soft:light-dark(#eef6f6,#1b2528);--hr:light-dark(#dccffb,#4c3b7d);--hy:light-dark(#ffe999,#5f5000);--hb:light-dark(#bce6d3,#1d5545)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;overflow-x:clip;word-break:keep-all;overflow-wrap:anywhere}
+.w{max-width:1240px;margin:auto;padding-inline:max(16px,3vw)}
+h1,h2,p{margin:0}h2{font-size:21px;line-height:1.3}small,.m{font-size:14px;color:var(--mute)}
+button,select,input,textarea{font:inherit;color:inherit}
+button,select,input{min-height:44px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:6px 14px}
+button{cursor:pointer;font-weight:500}button:hover{border-color:var(--main)}button:disabled{opacity:.45;cursor:default}
+.p{background:var(--band);color:#fff;border-color:var(--band)}
+:focus-visible{outline:3px solid light-dark(#2468b8,#8cc4ff);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+header{background:var(--band);color:#fff;padding-block:22px}
+header .w{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(30px,5vw,42px);line-height:1.1;letter-spacing:-.02em}
+header p{margin-top:6px;font-size:15px}header label{font-size:14px;display:grid;gap:4px}
+header select,header input{color:var(--ink);border:0}#limit{width:120px}
+</style>
+<header><div class="w"><div><h1>생기부 문장 점검기</h1><p>입력한 글은 저장하거나 전송하지 않아요. 창을 닫으면 사라져요.</p></div>
+<div class="row"><label>영역<select id="area"></select></label><label id="limL" hidden>최대 바이트<input id="limit" type="number" min="1" value="1500"></label></div></div></header>
+<style>
+#top{padding-block:18px 14px}#tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:0;border:solid var(--line);border-width:1px 0 0 1px;margin-top:12px}
+#tiles button{border:solid var(--line);border-width:0 1px 1px 0;border-radius:0;padding:7px 9px;text-align:left;line-height:1.3;display:grid;gap:4px;align-content:start}
+#tiles b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px}#tiles span{font-size:13px;color:var(--mute)}
+#tiles i{height:5px;background:var(--soft);display:block}#tiles i i{background:var(--mute);max-width:100%}#tiles .ov i i{background:var(--over)}
+#tiles [aria-pressed=true]{background:var(--ink);color:var(--bg)}#tiles [aria-pressed=true] span{color:inherit}#tiles [aria-pressed=true] i i{background:var(--hr)}
+#paste{background:var(--soft);padding:16px;margin-top:12px;border:1px solid var(--line)}#paste textarea{width:100%;height:150px;margin:10px 0;padding:10px;border:1px solid var(--line);background:var(--bg);border-radius:6px}
+</style>
+<section class="w" id="top"><div class="row"><button class="p" id="openP">여러 명 붙여넣기</button><button id="add">한 명 추가</button><button id="copyAll">전체 복사</button><button id="clear">모두 비우기</button><small id="sample">지금 보이는 글은 지어낸 예시예요.</small></div>
+<div id="paste" hidden><h2>엑셀에서 복사해 그대로 붙여넣기</h2><p class="m">번호(또는 이름) 열과 문장 열을 함께 선택해 복사하면 돼요. 엑셀이 아니면 학생 사이를 빈 줄로 띄워 주세요.</p><textarea id="bulk" aria-label="여러 명 글 붙여넣기"></textarea><div class="row"><button class="p" id="doP">나눠 넣기</button><button id="noP">닫기</button><small id="pMsg" role="status"></small></div></div>
+<div id="tiles" aria-label="학생 목록"></div></section>
+<style>
+#work{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:22px;padding-bottom:34px;align-items:start}
+#num{font-size:clamp(34px,6vw,52px);font-weight:700;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}#num.ov{color:var(--over)}
+.bar{height:14px;background:var(--soft);border:1px solid var(--line);margin:10px 0 6px;position:relative}.bar i{display:block;height:100%;background:var(--ink)}.bar.ov i{background:var(--over)}.bar u{position:absolute;inset-block:-5px;width:2px;background:var(--main)}
+#name{width:130px;font-weight:700}.ed{display:grid;border:2px solid var(--main);margin:12px 0;background:var(--bg)}
+.ed>*{grid-area:1/1;margin:0;padding:12px 16px;border:0;width:100%;font:17px/34px "IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;letter-spacing:0;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;min-height:300px}
+#back{color:transparent;background:repeating-linear-gradient(transparent 0 33px,var(--line) 33px 34px) 0 12px;pointer-events:none}
+#text{background:none;resize:none;overflow:hidden;outline-offset:0;height:100%}
+mark{color:transparent;background:none;border-radius:2px;scroll-margin:120px}.r{background:var(--hr)}.y{background:var(--hy)}.b{background:var(--hb)}.o{text-decoration:line-through 2px var(--over)}
+#finds{list-style:none;margin:10px 0 0;padding:0}#finds li{border-top:1px solid var(--line);padding:11px 0}#finds li:last-child{border-bottom:1px solid var(--line)}
+#finds b em{font-style:normal;padding:1px 7px;margin-right:6px;color:var(--ink)}
+.hits{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.hits button{min-height:36px;padding:2px 10px;font-size:14px;font-weight:400;text-align:left}.hits .fix{font-weight:700;color:var(--main)}
+@media(max-width:640px){#work{grid-template-columns:minmax(0,1fr)}}
+</style>
+<main class="w" id="work"><section><div class="row" style="justify-content:space-between;align-items:end"><div><span id="num"></span> <span id="den"></span></div><input id="name" aria-label="번호 또는 이름" maxlength="20"></div>
+<div class="bar" id="bar"></div><p class="m" id="count"></p>
+<div class="ed"><pre id="back" aria-hidden="true"></pre><textarea id="text" spellcheck="false" aria-label="생기부 문장" placeholder="여기에 문장을 붙여넣으세요."></textarea></div>
+<div class="row"><button class="p" id="copy">이 글 복사</button><button id="undo" disabled>고치기 되돌리기</button><button id="del">이 학생 빼기</button><small id="msg" role="status"></small></div></section>
+<aside><h2 id="fh"></h2><ul id="finds"></ul></aside></main>
+<style>#dup{background:var(--soft);padding-block:28px}#dups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:0 28px;margin-top:12px}
+#dups>div{border-top:1px solid var(--line);padding:11px 0}#dups q{quotes:none;background:var(--hb);padding:1px 4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+#set{padding-block:28px 48px}.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px 28px;margin-top:14px}.g label{display:grid;gap:5px;align-content:start;font-weight:500}.g textarea{border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:9px;min-height:92px;font-weight:400}
+.ck label{display:flex;gap:9px;align-items:center;min-height:44px}.ck input{width:20px;min-height:20px;accent-color:var(--band)}.ck{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}</style>
+<section id="dup"><div class="w"><h2 id="dh"></h2><p class="m">활동명처럼 겹쳐도 되는 말은 '괜찮음'을 누르면 표시에서 빠져요.</p><div id="dups"></div></div></section>
+<section id="set" class="w"><h2>내 점검 규칙</h2><p class="m">규칙은 이 브라우저에만 저장돼요. 낱말은 쉼표로 구분해 주세요.</p>
+<div class="ck" id="cks"></div>
+<div class="g"><label>쓰지 않을 말<textarea id="ban"></textarea></label><label>표시하지 않을 말<textarea id="allow"></textarea></label>
+<label>최소 바이트 (0이면 끔)<input id="min" type="number" min="0"></label><label>한 문장에 쉼표가 이만큼이면 표시<input id="comma" type="number" min="1"></label>
+<label>학생끼리 연달아 겹치는 어절 수<input id="gram" type="number" min="2" max="10"></label></div>
+<p class="m" style="margin-top:22px">한글과 특수문자는 3바이트, 숫자·영어·띄어쓰기·줄바꿈은 1바이트로 계산해요. 최대 글자 수는 2026학년도 고등학교 기준이에요. 공통과목 세특은 1·2학기를 합쳐 500자예요. 낱말 점검은 참고용이니 기재 가능 여부는 기재요령으로 확인하고, 최종 바이트는 나이스에서 확인해 주세요.</p></section>
+<script src="app.js"></script>
+</body></html>
