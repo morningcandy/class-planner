@@ -17,6 +17,7 @@ const APP = Object.freeze({
     calls: '앱_호출',
     lates: '앱_지각기록',
     duties: '앱_분리수거',
+    vocab: '앱_어휘연습',
   },
   headers: {
     students: ['student_id', 'number', 'name', 'personal_code', 'active', 'note'],
@@ -28,6 +29,7 @@ const APP = Object.freeze({
     calls: ['call_id', 'student_id', 'number', 'caller', 'reason', 'status', 'created_at', 'acked_at', 'acked_by'],
     lates: ['late_id', 'date', 'number', 'student_id', 'status', 'duty_id', 'created_at', 'updated_at'],
     duties: ['duty_id', 'duty_date', 'number', 'student_id', 'late_ids', 'status', 'carried_from', 'notice_id', 'created_at', 'done_at'],
+    vocab: ['usage_id', 'date', 'number', 'student_id', 'answered', 'correct', 'seconds', 'last_at', 'last_batch'],
   },
   categories: ['학급', '교과', '개인'],
   noticeStatuses: ['검토대기', '보류', '게시됨', '종료됨'],
@@ -225,6 +227,14 @@ function doPost(e) {
       return json_(setDuty_(body));
     }
 
+    /* 글맛대첩 어휘 연습(class-notice/geulmat2). 학생 개인코드로 들어와 자기 사용 기록만 더한다. */
+    if (action === 'vocabLogin') {
+      return json_(vocabLogin_(body));
+    }
+    if (action === 'vocabRecord') {
+      return json_(vocabRecord_(body));
+    }
+
     requireAdmin_(body.token);
     ensureClassPlannerSheets_();
     switch (action) {
@@ -241,6 +251,7 @@ function doPost(e) {
       case 'updateNotice': return json_(updateNotice_(body.notice || {}));
       case 'setNoticeStatus': return json_(setNoticeStatus_(body.noticeId, body.status));
       case 'reorderNotices': return json_(reorderNotices_(body.noticeIds || []));
+      case 'vocabUsage': return json_(getVocabUsage_());
       case 'createCall': return json_(createCall_(body.call || {}));
       case 'cancelCall': return json_(cancelCall_(body.callId));
       default: throw new Error('지원하지 않는 요청입니다.');
@@ -1441,6 +1452,11 @@ function applyValidations_(ss) {
     duties.getRange('B2:B').setNumberFormat('@');
     duties.getRange('F2:F').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(APP.dutyStatuses, true).build());
   }
+  const vocab = ss.getSheetByName(APP.sheets.vocab);
+  if (vocab) {
+    vocab.getRange('B2:B').setNumberFormat('@');
+    vocab.getRange('H2:I').setNumberFormat('@');
+  }
   const calls = ss.getSheetByName(APP.sheets.calls);
   if (calls) {
     calls.getRange('F2:F').setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(APP.callStatuses, true).build());
@@ -1634,6 +1650,101 @@ function extractDate_(text) {
     return [year, pad2_(md[1]), pad2_(md[2])].join('-');
   }
   return '';
+}
+
+/* ── 글맛대첩 어휘 연습 사용 기록 ───────────────────────────────────────
+   학생 한 명당 하루 한 줄만 쌓는다. 개인코드는 저장하지 않는다. 집계는 관리자만 본다. */
+
+function vocabStudent_(code) {
+  const normalized = normalizeStudentCode_(code);
+  if (!normalized) return null;
+  const matches = readObjects_('students').filter(function (row) {
+    return isStudentActive_(row) && normalizeStudentCode_(row.personal_code) === normalized;
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function vocabBadCode_() {
+  return { ok: false, badCode: true, error: '개인코드를 확인할 수 없습니다.' };
+}
+
+function vocabLogin_(body) {
+  const student = vocabStudent_(body.code);
+  return student ? { ok: true, number: Number(student.number) } : vocabBadCode_();
+}
+
+function vocabCount_(value, max) {
+  const number = Math.floor(Number(value));
+  return number > 0 ? Math.min(number, max) : 0;
+}
+
+function ensureVocabSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (ss.getSheetByName(APP.sheets.vocab)) return;
+  ensureSheet_(ss, APP.sheets.vocab, APP.headers.vocab);
+  // 날짜·시각은 텍스트로 둔다. 날짜 서식이면 표시값이 "2026. 12. 22"로 바뀐다.
+  const sheet = ss.getSheetByName(APP.sheets.vocab);
+  sheet.getRange('B2:B').setNumberFormat('@');
+  sheet.getRange('H2:I').setNumberFormat('@');
+}
+
+/* 화면이 모아 보낸 만큼 오늘 줄에 더한다. 응답이 끊겨 같은 묶음(batch)이 다시 오면 더하지 않는다. */
+function vocabRecord_(body) {
+  const student = vocabStudent_(body.code);
+  if (!student) return vocabBadCode_();
+  const answered = vocabCount_(body.answered, 1500);
+  const batch = String(body.batch || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+  if (!answered || !batch) throw new Error('기록할 내용이 없습니다.');
+  const correct = Math.min(answered, vocabCount_(body.correct, 1500));
+  const seconds = Math.min(answered * 60, vocabCount_(body.seconds, 90000));
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    ensureVocabSheet_();
+    const studentId = studentId_(student);
+    const mine = readObjects_('vocab').filter(function (row) { return String(row.student_id) === studentId; });
+    if (mine.some(function (row) { return row.last_batch === batch; })) return { ok: true, duplicate: true };
+    const date = today_();
+    const current = mine.find(function (row) { return row.date === date; }) || {};
+    upsertObject_('vocab', 'usage_id', {
+      usage_id: date + '_' + studentId,
+      date: date,
+      number: Number(student.number),
+      student_id: studentId,
+      answered: (Number(current.answered) || 0) + answered,
+      correct: (Number(current.correct) || 0) + correct,
+      seconds: (Number(current.seconds) || 0) + seconds,
+      last_at: isoNow_(),
+      last_batch: batch,
+    });
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true };
+}
+
+/* 한 번도 안 쓴 학생도 0으로 넣어 활성 학생 전원을 많이 푼 순서로 돌려준다. */
+function getVocabUsage_() {
+  ensureVocabSheet_();
+  return { ok: true, usage: summarizeVocab_(readObjects_('students').filter(isStudentActive_), readObjects_('vocab'), dateAdd_(today_(), -6)) };
+}
+
+function summarizeVocab_(students, rows, weekStart) {
+  return students.map(function (student) {
+    const item = { number: Number(student.number), name: String(student.name || ''), answered: 0, correct: 0, seconds: 0, week: 0, days: 0, lastAt: '' };
+    rows.forEach(function (row) {
+      if (String(row.student_id) !== studentId_(student)) return;
+      const answered = Number(row.answered) || 0;
+      item.answered += answered;
+      item.correct += Number(row.correct) || 0;
+      item.seconds += Number(row.seconds) || 0;
+      item.days += 1;
+      if (String(row.date) >= weekStart) item.week += answered;
+      if (String(row.last_at) > item.lastAt) item.lastAt = String(row.last_at);
+    });
+    return item;
+  }).sort(function (a, b) { return b.answered - a.answered || a.number - b.number; });
 }
 
 function normalizeDate_(value) {
