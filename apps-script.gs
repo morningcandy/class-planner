@@ -36,7 +36,7 @@ const APP = Object.freeze({
   plannerStatuses: ['진행', '완료'],
   callStatuses: ['호출중', '전달완료', '취소'],
   lateStatuses: ['유효', '취소'],
-  dutyStatuses: ['배정', '완료', '미완료'],
+  dutyStatuses: ['배정', '완료', '미완료', '취소'],
   recyclePerWeek: 2,
 });
 
@@ -225,6 +225,9 @@ function doPost(e) {
     }
     if (action === 'setDuty') {
       return json_(setDuty_(body));
+    }
+    if (action === 'setEarlyDuty') {
+      return json_(setEarlyDuty_(body));
     }
 
     /* 글맛대첩 어휘 연습(class-notice/geulmat2). 학생 개인코드로 들어와 자기 사용 기록만 더한다. */
@@ -850,7 +853,9 @@ function requireBoard_(key) {
    학급 전체 공지로 올린다(트리거 없이 동작 — 권한 재승인이 필요 없다).
    - 지각 기록을 날짜 순서로 줄 세워 한 주에 최대 APP.recyclePerWeek명.
    - 같은 번호가 줄에 또 있으면 그 기록은 다음 주로 넘어간다.
-   - 지난 당번 중 완료 체크가 없는 학생은 미완료로 바꾸고 이번 주 맨 앞에 다시 배정한다. */
+   - 지난 당번 중 완료 체크가 없는 학생은 미완료로 바꾸고 이번 주 맨 앞에 다시 배정한다.
+   - 아직 예정인 학생이 미리 하면 완료 기록을 바로 만들고 줄에서 뺀다(뒤 순서가 앞으로 당겨진다).
+     미리 한 기록은 duty_id가 RE로 시작한다(자동 배정은 R+숫자). */
 
 function requireLateKey_(key) {
   const expected = PropertiesService.getScriptProperties().getProperty('LATE_KEY_HASH');
@@ -1029,7 +1034,8 @@ function getLateFeed_(key, date) {
   const today = today_();
   const day = normalizeDate_(date) || today;
   const lates = readObjects_('lates').filter(function (late) { return String(late.status) === '유효'; });
-  const duties = readObjects_('duties');
+  const allDuties = readObjects_('duties');
+  const duties = allDuties.filter(function (duty) { return !isEarlyDuty_(duty); });
   const dutyDates = duties.map(function (duty) { return normalizeDate_(duty.duty_date); })
     .filter(function (value, index, list) { return value && list.indexOf(value) === index; })
     .sort().reverse().slice(0, 6);
@@ -1051,6 +1057,13 @@ function getLateFeed_(key, date) {
         id: String(duty.duty_id), date: normalizeDate_(duty.duty_date), number: Number(duty.number),
         status: String(duty.status), carried: !!String(duty.carried_from || '').trim(),
       };
+    }),
+    early: allDuties.filter(function (duty) {
+      return isEarlyDuty_(duty) && String(duty.status) === '완료';
+    }).sort(function (a, b) {
+      return compareText_(String(b.created_at), String(a.created_at));
+    }).slice(0, 12).map(function (duty) {
+      return { id: String(duty.duty_id), date: normalizeDate_(duty.duty_date), number: Number(duty.number) };
     }),
     queue: upcoming.map(function (pick) { return { number: pick.number, carried: !!pick.carried_from }; }),
     schedule: projectRecycling_(firstOpenThursday_(today, assignedFor), pastDuties, lates, APP.recyclePerWeek, 6),
@@ -1083,7 +1096,13 @@ function projectRecycling_(firstTarget, duties, lates, perWeek, weeks) {
     });
     schedule.push({
       date: target,
-      numbers: picks.map(function (pick) { return { number: pick.number, carried: !!pick.carried_from }; }),
+      // 미리 완료를 누를 때 쓸 ID. 넘어온 당번은 원래 당번 기록을, 나머지는 지각 기록을 가리킨다.
+      numbers: picks.map(function (pick) {
+        return {
+          number: pick.number, carried: !!pick.carried_from,
+          dutyId: pick.carried_from, lateId: pick.carried_from ? '' : pick.late_ids[0],
+        };
+      }),
     });
   }
   return schedule;
@@ -1129,6 +1148,10 @@ function setDuty_(body) {
   ensureLateSheets_();
   const duty = findObject_('duties', 'duty_id', body && body.dutyId);
   if (!duty) throw new Error('분리수거 기록을 찾을 수 없습니다.');
+  if (isEarlyDuty_(duty)) {
+    if (body.done) throw new Error('이미 처리된 기록이에요. 새로고침해 주세요.');
+    return cancelEarlyDuty_(duty.duty_id);
+  }
   if (String(duty.status) === '미완료') throw new Error('다음 주로 넘어간 기록이에요. 이번 주 당번 칸에서 체크해 주세요.');
   const updated = Object.assign({}, duty, body.done
     ? { status: '완료', done_at: isoNow_() }
@@ -1136,6 +1159,64 @@ function setDuty_(body) {
   upsertObject_('duties', 'duty_id', updated);
   audit_(body.done ? '분리수거완료' : '분리수거완료취소', '분리수거', updated.duty_id, String(updated.number) + '번', '지각체커');
   return { ok: true };
+}
+
+function isEarlyDuty_(duty) {
+  return /^RE/.test(String(duty.duty_id || ''));
+}
+
+/* 수요일 배정과 겹치거나 두 명이 동시에 눌러도 한 번만 처리되게 잠근다. */
+function withLateLock_(work) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw new Error('다른 저장이 진행 중이에요. 잠시 뒤 다시 눌러 주세요.');
+  try {
+    const result = work();
+    SpreadsheetApp.flush();
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* 예정인 학생이 배정 전에 미리 했을 때. 완료된 당번 기록을 만들고 지각 기록에 연결한다. */
+function setEarlyDuty_(body) {
+  requireLateKey_(body && body.key);
+  ensureLateSheets_();
+  return withLateLock_(function () {
+    const late = findObject_('lates', 'late_id', body && body.lateId);
+    if (!late || String(late.status) !== '유효') throw new Error('지각 기록을 찾을 수 없어요. 새로고침해 주세요.');
+    if (String(late.duty_id || '').trim()) throw new Error('이미 당번으로 정해졌거나 완료된 기록이에요. 새로고침해 주세요.');
+    const now = isoNow_();
+    const dutyId = id_('RE');
+    upsertObject_('duties', 'duty_id', {
+      duty_id: dutyId, duty_date: today_(), number: late.number, student_id: late.student_id,
+      late_ids: String(late.late_id), status: '완료', carried_from: '', notice_id: '',
+      created_at: now, done_at: now,
+    });
+    upsertObject_('lates', 'late_id', Object.assign({}, late, { duty_id: dutyId, updated_at: now }));
+    audit_('분리수거미리완료', '분리수거', dutyId, String(late.number) + '번', '지각체커');
+    return { ok: true };
+  });
+}
+
+/* 미리 완료를 취소하면 지각 기록이 원래 순서로 돌아간다. 행은 지우지 않는다. */
+function cancelEarlyDuty_(dutyId) {
+  return withLateLock_(function () {
+    const duty = findObject_('duties', 'duty_id', dutyId);
+    if (!duty || String(duty.status) !== '완료') return { ok: true };
+    const now = isoNow_();
+    // 예전 시트의 드롭다운에는 '취소'가 없으므로 목록부터 맞춘다.
+    applyValidations_(SpreadsheetApp.getActiveSpreadsheet());
+    splitIds_(duty.late_ids).forEach(function (lateId) {
+      const late = findObject_('lates', 'late_id', lateId);
+      if (late && String(late.duty_id) === String(duty.duty_id)) {
+        upsertObject_('lates', 'late_id', Object.assign({}, late, { duty_id: '', updated_at: now }));
+      }
+    });
+    upsertObject_('duties', 'duty_id', Object.assign({}, duty, { status: '취소', done_at: '' }));
+    audit_('분리수거미리완료취소', '분리수거', duty.duty_id, String(duty.number) + '번', '지각체커');
+    return { ok: true };
+  });
 }
 
 function upsertPlannerItem_(item) {

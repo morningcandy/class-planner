@@ -191,3 +191,74 @@ test('starts the projection at the next Thursday that is not assigned yet', () =
   assert.equal(run('2026-10-08', ''), '2026-10-08');
   assert.equal(run('2026-10-09', '2026-10-08'), '2026-10-15');
 });
+
+/* 시트 대신 메모리 배열을 쓰는 지각·분리수거 환경. */
+function lateContext(lates, duties) {
+  const context = appsScriptContext();
+  const db = {
+    lates, duties, audit: [],
+    students: [5, 9, 12, 20].map((n) => ({ student_id: 'S0' + n, number: String(n), name: 'x', active: 'TRUE' })),
+  };
+  let seq = 0;
+  Object.assign(context, {
+    readObjects_: (key) => db[key].map((row) => Object.assign({}, row)),
+    findObject_: (key, field, id) => db[key].find((row) => String(row[field]) === String(id)) || null,
+    upsertObject_: (key, field, row) => {
+      const at = db[key].findIndex((item) => item[field] === row[field]);
+      if (at < 0) db[key].push(Object.assign({}, row)); else db[key][at] = Object.assign({}, row);
+    },
+    id_: (prefix) => prefix + '2026122900' + (seq += 1),
+    today_: () => '2026-12-29',
+    isoNow_: () => '2026-12-29T09:00:00+09:00',
+    requireLateKey_: (key) => { if (key !== 'ok') throw new Error('지각 체크 비밀번호가 맞지 않습니다.'); },
+    ensureLateSheets_: () => {}, ensureWeeklyRecycling_: () => null, applyValidations_: () => {}, audit_: () => {},
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    SpreadsheetApp: { flush: () => {}, getActiveSpreadsheet: () => ({}) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => '2026-12-24' }) },
+  });
+  const call = (name, ...args) => JSON.parse(vm.runInContext(`JSON.stringify(${name}(${args.map((a) => JSON.stringify(a)).join(',')}))`, context));
+  return { db, call };
+}
+const lateRow = (id, date, number) => ({ late_id: id, date, number: String(number), student_id: 'S0' + number, status: '유효', duty_id: '', created_at: date });
+const plannedNumbers = (feed) => feed.schedule.map((week) => week.numbers.map((n) => n.number));
+
+test('lets a planned student finish recycling early and moves the queue up', () => {
+  const { db, call } = lateContext([lateRow('L1', '2026-12-21', 5), lateRow('L2', '2026-12-22', 9), lateRow('L3', '2026-12-23', 12)], []);
+  const before = call('getLateFeed_', 'ok', '');
+  assert.deepEqual(plannedNumbers(before), [[5, 9], [12]]);
+
+  call('setEarlyDuty_', { key: 'ok', lateId: before.schedule[0].numbers[1].lateId });
+  const after = call('getLateFeed_', 'ok', '');
+  assert.deepEqual(plannedNumbers(after), [[5, 12]]);
+  assert.deepEqual(after.early.map((row) => [row.number, row.date]), [[9, '2026-12-29']]);
+  assert.equal(after.duties.length, 0);
+  // 수요일 자동 배정에도 다시 뽑히지 않는다.
+  assert.deepEqual(call('planRecycling_', '2026-12-31', db.duties, db.lates, 2).map((pick) => pick.number), [5, 12]);
+  assert.throws(() => call('setEarlyDuty_', { key: 'ok', lateId: 'L2' }), /이미 당번으로/);
+
+  // 취소하면 원래 순서로 돌아가고 기록 행은 남는다.
+  call('setDuty_', { key: 'ok', dutyId: after.early[0].id, done: false });
+  const undone = call('getLateFeed_', 'ok', '');
+  assert.deepEqual(plannedNumbers(undone), [[5, 9], [12]]);
+  assert.equal(undone.early.length, 0);
+  assert.equal(db.duties[0].status, '취소');
+});
+
+test('carried-over students are completed on their original duty', () => {
+  const { db, call } = lateContext([], [
+    { duty_id: 'R1', duty_date: '2026-12-24', number: '20', student_id: 'S020', late_ids: 'L0', status: '배정', carried_from: '', notice_id: '' },
+  ]);
+  const item = call('getLateFeed_', 'ok', '').schedule[0].numbers[0];
+  assert.deepEqual([item.number, item.dutyId, item.lateId], [20, 'R1', '']);
+  call('setDuty_', { key: 'ok', dutyId: item.dutyId, done: true });
+  assert.equal(db.duties[0].status, '완료');
+  const feed = call('getLateFeed_', 'ok', '');
+  assert.deepEqual(feed.schedule, []);
+  assert.equal(feed.duties[0].status, '완료');
+});
+
+test('early completion needs the late-check password and a valid record', () => {
+  const { call } = lateContext([Object.assign(lateRow('L1', '2026-12-21', 5), { status: '취소' })], []);
+  assert.throws(() => call('setEarlyDuty_', { key: 'no', lateId: 'L1' }), /비밀번호/);
+  assert.throws(() => call('setEarlyDuty_', { key: 'ok', lateId: 'L1' }), /찾을 수 없어요/);
+});
