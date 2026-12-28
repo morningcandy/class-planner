@@ -1033,7 +1033,14 @@ function getLateFeed_(key, date) {
   try { ensureWeeklyRecycling_(); } catch (error) { console.error(error); }
   const today = today_();
   const day = normalizeDate_(date) || today;
-  const lates = readObjects_('lates').filter(function (late) { return String(late.status) === '유효'; });
+  const allLates = readObjects_('lates');
+  const lates = allLates.filter(function (late) { return String(late.status) === '유효'; });
+  // 어느 날 지각 때문에 하는 분리수거인지 보여준다.
+  const lateDateById = {};
+  allLates.forEach(function (late) { lateDateById[String(late.late_id)] = normalizeDate_(late.date); });
+  const lateDates = function (ids) {
+    return splitIds_(ids).map(function (id) { return lateDateById[id] || ''; }).filter(Boolean);
+  };
   const allDuties = readObjects_('duties');
   const duties = allDuties.filter(function (duty) { return !isEarlyDuty_(duty); });
   const dutyDates = duties.map(function (duty) { return normalizeDate_(duty.duty_date); })
@@ -1056,6 +1063,7 @@ function getLateFeed_(key, date) {
       return {
         id: String(duty.duty_id), date: normalizeDate_(duty.duty_date), number: Number(duty.number),
         status: String(duty.status), carried: !!String(duty.carried_from || '').trim(),
+        lateDates: lateDates(duty.late_ids),
       };
     }),
     early: allDuties.filter(function (duty) {
@@ -1063,10 +1071,16 @@ function getLateFeed_(key, date) {
     }).sort(function (a, b) {
       return compareText_(String(b.created_at), String(a.created_at));
     }).slice(0, 12).map(function (duty) {
-      return { id: String(duty.duty_id), date: normalizeDate_(duty.duty_date), number: Number(duty.number) };
+      return {
+        id: String(duty.duty_id), date: normalizeDate_(duty.duty_date), number: Number(duty.number),
+        lateDates: lateDates(duty.late_ids),
+      };
     }),
     queue: upcoming.map(function (pick) { return { number: pick.number, carried: !!pick.carried_from }; }),
-    schedule: projectRecycling_(firstOpenThursday_(today, assignedFor), pastDuties, lates, APP.recyclePerWeek, 6),
+    schedule: projectRecycling_(firstOpenThursday_(today, assignedFor), pastDuties, lates, APP.recyclePerWeek, 6).map(function (week) {
+      week.numbers.forEach(function (item) { item.lateDates = lateDates(item.lateIds); delete item.lateIds; });
+      return week;
+    }),
   };
 }
 
@@ -1101,6 +1115,7 @@ function projectRecycling_(firstTarget, duties, lates, perWeek, weeks) {
         return {
           number: pick.number, carried: !!pick.carried_from,
           dutyId: pick.carried_from, lateId: pick.carried_from ? '' : pick.late_ids[0],
+          lateIds: pick.late_ids.join(','),
         };
       }),
     });

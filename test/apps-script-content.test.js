@@ -226,11 +226,12 @@ test('lets a planned student finish recycling early and moves the queue up', () 
   const { db, call } = lateContext([lateRow('L1', '2026-12-21', 5), lateRow('L2', '2026-12-22', 9), lateRow('L3', '2026-12-23', 12)], []);
   const before = call('getLateFeed_', 'ok', '');
   assert.deepEqual(plannedNumbers(before), [[5, 9], [12]]);
+  assert.deepEqual(before.schedule[0].numbers.map((n) => n.lateDates), [['2026-12-21'], ['2026-12-22']]);
 
   call('setEarlyDuty_', { key: 'ok', lateId: before.schedule[0].numbers[1].lateId });
   const after = call('getLateFeed_', 'ok', '');
   assert.deepEqual(plannedNumbers(after), [[5, 12]]);
-  assert.deepEqual(after.early.map((row) => [row.number, row.date]), [[9, '2026-12-29']]);
+  assert.deepEqual(after.early.map((row) => [row.number, row.date, row.lateDates]), [[9, '2026-12-29', ['2026-12-22']]]);
   assert.equal(after.duties.length, 0);
   // 수요일 자동 배정에도 다시 뽑히지 않는다.
   assert.deepEqual(call('planRecycling_', '2026-12-31', db.duties, db.lates, 2).map((pick) => pick.number), [5, 12]);
@@ -245,16 +246,18 @@ test('lets a planned student finish recycling early and moves the queue up', () 
 });
 
 test('carried-over students are completed on their original duty', () => {
-  const { db, call } = lateContext([], [
+  const { db, call } = lateContext([Object.assign(lateRow('L0', '2026-12-18', 20), { duty_id: 'R1' })], [
     { duty_id: 'R1', duty_date: '2026-12-24', number: '20', student_id: 'S020', late_ids: 'L0', status: '배정', carried_from: '', notice_id: '' },
   ]);
   const item = call('getLateFeed_', 'ok', '').schedule[0].numbers[0];
   assert.deepEqual([item.number, item.dutyId, item.lateId], [20, 'R1', '']);
+  assert.deepEqual(item.lateDates, ['2026-12-18']);
   call('setDuty_', { key: 'ok', dutyId: item.dutyId, done: true });
   assert.equal(db.duties[0].status, '완료');
   const feed = call('getLateFeed_', 'ok', '');
   assert.deepEqual(feed.schedule, []);
   assert.equal(feed.duties[0].status, '완료');
+  assert.deepEqual(feed.duties[0].lateDates, ['2026-12-18']);
 });
 
 test('early completion needs the late-check password and a valid record', () => {
